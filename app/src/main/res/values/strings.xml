@@ -53,7 +53,7 @@
     <string name="browsing_data_cleared">Browsing data cleared</string>
     <string name="about">About Apex Browser</string>
     <string name="about_summary">Version %1$s</string>
-    <string name="about_message">Apex Browser is a local-first Android browser. It has no account, no telemetry, and no remote sync. Browsing data stays on this device.\n\nLicensed under the Apache License 2.0.</string>
+    <string name="about_message">Version %1$s\n\nApex Browser is a local-first Android browser. It has no account, no telemetry, and no remote sync. Browsing data stays on this device.\n\nLicensed under the Apache License 2.0.</string>
     <string name="source_code">Source code</string>
     <string name="search_engine">Search engine</string>
     <string name="search_engine_summary">Used for searches from the address bar</string>
