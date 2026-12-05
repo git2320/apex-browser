@@ -5,9 +5,18 @@ import android.util.Patterns
 import com.apexbrwser.data.SettingsStore
 
 object UrlUtils {
-    const val HOME_URL = "https://appassets.androidplatform.net/assets/home.html"
+    const val HOME_URL = "resource://android/assets/home.html"
 
-    private val WEB_SCHEMES = setOf("http", "https", "file", "content", "about", "data", "blob")
+    private val WEB_SCHEMES = setOf(
+        "http",
+        "https",
+        "file",
+        "content",
+        "resource",
+        "about",
+        "data",
+        "blob"
+    )
 
     fun normalize(input: String, settings: SettingsStore): String {
         val value = input.trim()

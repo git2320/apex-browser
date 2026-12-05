@@ -5,15 +5,13 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebStorage
-import android.webkit.WebView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.view.isVisible
+import com.apexbrwser.ApexApp
 import com.apexbrwser.BuildConfig
 import com.apexbrwser.R
 import com.apexbrwser.data.BrowserStore
@@ -23,6 +21,7 @@ import com.apexbrwser.databinding.ItemSettingRowBinding
 import com.apexbrwser.databinding.ItemSettingSwitchBinding
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.mozilla.geckoview.StorageController
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -65,17 +64,18 @@ class SettingsActivity : AppCompatActivity() {
             title = getString(R.string.ad_blocking),
             subtitle = getString(R.string.ad_blocking_summary),
             checked = settings.adBlockEnabled
-        ) { settings.adBlockEnabled = it }
+        ) {
+            settings.adBlockEnabled = it
+            (application as ApexApp).applyPrivacySettings(settings)
+        }
         addSwitch(
             title = getString(R.string.javascript),
             subtitle = getString(R.string.javascript_summary),
             checked = settings.javaScriptEnabled
-        ) { settings.javaScriptEnabled = it }
-        addSwitch(
-            title = getString(R.string.load_images),
-            subtitle = getString(R.string.load_images_summary),
-            checked = settings.loadImages
-        ) { settings.loadImages = it }
+        ) {
+            settings.javaScriptEnabled = it
+            (application as ApexApp).applyPrivacySettings(settings)
+        }
         addSwitch(
             title = getString(R.string.desktop_site),
             subtitle = getString(R.string.desktop_site_summary),
@@ -95,6 +95,11 @@ class SettingsActivity : AppCompatActivity() {
         ) { confirmClearBrowsingData() }
 
         addSection(R.string.about)
+        addRow(
+            title = getString(R.string.engine),
+            subtitle = getString(R.string.engine_summary),
+            value = getString(R.string.engine_geckoview)
+        ) {}
         addRow(
             title = getString(R.string.about),
             subtitle = getString(R.string.about_summary, BuildConfig.VERSION_NAME),
@@ -232,13 +237,8 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun clearBrowsingData() {
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
-        WebStorage.getInstance().deleteAllData()
-        val webView = WebView(this)
-        webView.clearCache(true)
-        webView.clearHistory()
-        webView.destroy()
+        val runtime = (application as ApexApp).geckoRuntime
+        runtime.storageController.clearData(StorageController.ClearFlags.ALL)
         store.clearHistory()
         Toast.makeText(this, R.string.browsing_data_cleared, Toast.LENGTH_SHORT).show()
     }

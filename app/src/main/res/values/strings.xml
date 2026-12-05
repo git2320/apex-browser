@@ -43,6 +43,7 @@
     <string name="link_copied">Link copied</string>
     <string name="download_started">Download started</string>
     <string name="download_failed">Download could not be started</string>
+    <string name="page_crashed">The page process stopped. Reload the tab to continue.</string>
     <string name="blob_download_unsupported">This page uses a browser-generated download that Apex cannot save yet.</string>
     <string name="private_tab_note">Private tabs are not saved to history. Close the tab to clear its page cache.</string>
     <string name="private_label">Private</string>
@@ -53,8 +54,11 @@
     <string name="browsing_data_cleared">Browsing data cleared</string>
     <string name="about">About Apex Browser</string>
     <string name="about_summary">Version %1$s</string>
-    <string name="about_message">Version %1$s\n\nApex Browser is a local-first Android browser. It has no account, no telemetry, and no remote sync. Browsing data stays on this device.\n\nLicensed under the Apache License 2.0.</string>
+    <string name="about_message">Version %1$s\n\nApex Browser is a local-first Android browser built on Mozilla GeckoView. It has no account, no telemetry, and no remote sync. Browsing data stays on this device.\n\nApex Browser is licensed under the Apache License 2.0. GeckoView is provided by Mozilla under the Mozilla Public License 2.0.</string>
     <string name="source_code">Source code</string>
+    <string name="engine">Browser engine</string>
+    <string name="engine_summary">The rendering engine used for web pages</string>
+    <string name="engine_geckoview">Mozilla GeckoView 161</string>
     <string name="search_engine">Search engine</string>
     <string name="search_engine_summary">Used for searches from the address bar</string>
     <string name="appearance">Appearance</string>
@@ -65,7 +69,7 @@
     <string name="appearance_dark">Dark</string>
     <string name="privacy">Privacy</string>
     <string name="ad_blocking">Ad and tracker blocking</string>
-    <string name="ad_blocking_summary">Block requests to known advertising and tracking hosts</string>
+    <string name="ad_blocking_summary">Use GeckoView tracking protection to block known trackers and ads</string>
     <string name="javascript">JavaScript</string>
     <string name="javascript_summary">Allow sites to run JavaScript</string>
     <string name="load_images">Load images</string>

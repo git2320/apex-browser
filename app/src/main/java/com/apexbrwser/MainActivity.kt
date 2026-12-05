@@ -1,6 +1,5 @@
 package com.apexbrwser
 
-import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -8,27 +7,15 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.Message
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.webkit.CookieManager
-import android.webkit.GeolocationPermissions
-import android.webkit.PermissionRequest
 import android.webkit.URLUtil
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -43,10 +30,7 @@ import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.webkit.WebViewAssetLoader
-import com.apexbrwser.browser.AdBlocker
 import com.apexbrwser.browser.BrowserTab
-import com.apexbrwser.browser.ReaderExtractor
 import com.apexbrwser.browser.UrlUtils
 import com.apexbrwser.data.BrowserStore
 import com.apexbrwser.data.SettingsStore
@@ -62,9 +46,19 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import org.json.JSONObject
-import org.json.JSONTokener
-import java.io.ByteArrayInputStream
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
+import org.mozilla.geckoview.GeckoSession.PromptDelegate
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.PageExtractionController
+import org.mozilla.geckoview.WebResponse
 import kotlin.math.max
 
 class MainActivity : AppCompatActivity() {
@@ -72,30 +66,49 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var store: BrowserStore
     private lateinit var settings: SettingsStore
-    private lateinit var adBlocker: AdBlocker
-    private lateinit var assetLoader: WebViewAssetLoader
+    private lateinit var geckoRuntime: GeckoRuntime
+    private lateinit var geckoView: GeckoView
     private lateinit var defaultUserAgent: String
 
     private val tabs = mutableListOf<BrowserTab>()
     private var currentIndex = -1
     private var nextTabId = 1L
-    private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
+    private var pendingFilePrompt: FilePrompt? = null
+    private var pendingFileResult: GeckoResult<PromptResponse>? = null
+    private var fullscreen = false
 
     private var lastJavaScript = true
-    private var lastImages = true
     private var lastDesktop = false
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val callback = pendingFileChooser
-        pendingFileChooser = null
-        callback?.onReceiveValue(
-            WebChromeClient.FileChooserParams.parseResult(
-                result.resultCode,
-                result.data
-            )
-        )
+        val prompt = pendingFilePrompt
+        val pending = pendingFileResult
+        pendingFilePrompt = null
+        pendingFileResult = null
+        if (prompt == null || pending == null) return@registerForActivityResult
+
+        if (result.resultCode != RESULT_OK || result.data == null) {
+            pending.complete(prompt.dismiss())
+            return@registerForActivityResult
+        }
+
+        val data = result.data
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) {
+                clip.getItemAt(index)?.uri?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) data.data?.let { uris.add(it) }
+        if (uris.isEmpty()) {
+            pending.complete(prompt.dismiss())
+        } else if (prompt.type == FilePrompt.Type.MULTIPLE) {
+            pending.complete(prompt.confirm(this, uris.toTypedArray()))
+        } else {
+            pending.complete(prompt.confirm(this, uris.first()))
+        }
     }
 
     private val urlListLauncher = registerForActivityResult(
@@ -117,10 +130,10 @@ class MainActivity : AppCompatActivity() {
                 hideFindBar()
                 return
             }
-            val webView = currentTab()?.webView
+            val tab = currentTab()
             when {
-                webView?.canGoBack() == true -> webView.goBack()
-                tabs.size > 1 -> closeTab(currentTab() ?: return)
+                tab?.canGoBack == true -> tab.session.goBack()
+                tabs.size > 1 -> closeTab(tab ?: return)
                 else -> moveTaskToBack(true)
             }
         }
@@ -135,14 +148,21 @@ class MainActivity : AppCompatActivity() {
 
         store = BrowserStore(this)
         settings = SettingsStore(this)
-        adBlocker = AdBlocker(this)
-        assetLoader = WebViewAssetLoader.Builder()
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-            .build()
-        defaultUserAgent = WebSettings.getDefaultUserAgent(this)
+        geckoRuntime = (application as ApexApp).geckoRuntime
+        defaultUserAgent = runCatching {
+            GeckoSession.getDefaultUserAgent()
+        }.getOrDefault("")
+
+        geckoView = GeckoView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.surface))
+        }
+        binding.webContainer.addView(geckoView)
 
         lastJavaScript = settings.javaScriptEnabled
-        lastImages = settings.loadImages
         lastDesktop = settings.desktopMode
 
         applyWindowInsets()
@@ -154,30 +174,29 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        currentTab()?.webView?.onResume()
+        currentTab()?.session?.setActive(true)
 
         val settingsChanged = lastJavaScript != settings.javaScriptEnabled ||
-            lastImages != settings.loadImages ||
             lastDesktop != settings.desktopMode
         lastJavaScript = settings.javaScriptEnabled
-        lastImages = settings.loadImages
         lastDesktop = settings.desktopMode
         applySettingsToAllTabs()
         if (settingsChanged) {
-            currentTab()?.webView?.reload()
+            currentTab()?.session?.reload()
         }
     }
 
     override fun onPause() {
         saveState()
-        tabs.forEach { it.webView.onPause() }
+        currentTab()?.session?.setActive(false)
         super.onPause()
     }
 
     override fun onDestroy() {
+        geckoView.releaseSession()
         tabs.forEach { tab ->
-            tab.webView.removeAllViews()
-            tab.webView.destroy()
+            runCatching { tab.session.setActive(false) }
+            runCatching { tab.session.close() }
         }
         tabs.clear()
         super.onDestroy()
@@ -234,17 +253,17 @@ class MainActivity : AppCompatActivity() {
             if (hasFocus) binding.addressBar.selectAll()
         }
         binding.refreshButton.setOnClickListener {
-            val webView = currentTab()?.webView ?: return@setOnClickListener
-            if (webView.progress < 100) webView.stopLoading() else webView.reload()
+            val tab = currentTab() ?: return@setOnClickListener
+            if (tab.progress < 100) tab.session.stop() else tab.session.reload()
         }
         binding.securityIcon.setOnClickListener { showSiteInfo() }
         binding.tabCountCard.setOnClickListener { showTabs() }
         binding.tabsButton.setOnClickListener { showTabs() }
         binding.backButton.setOnClickListener {
-            currentTab()?.webView?.takeIf { it.canGoBack() }?.goBack()
+            currentTab()?.takeIf { it.canGoBack }?.session?.goBack()
         }
         binding.forwardButton.setOnClickListener {
-            currentTab()?.webView?.takeIf { it.canGoForward() }?.goForward()
+            currentTab()?.takeIf { it.canGoForward }?.session?.goForward()
         }
         binding.homeButton.setOnClickListener { loadHome() }
         binding.moreButton.setOnClickListener { showMenu() }
@@ -252,21 +271,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupFindBar() {
         binding.findInput.doAfterTextChanged { text ->
-            findInPage(text?.toString().orEmpty())
+            findInPage(text?.toString().orEmpty(), backwards = false)
         }
         binding.findInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                findInPage(binding.findInput.text.toString())
+                findInPage(binding.findInput.text.toString(), backwards = false)
                 true
             } else {
                 false
             }
         }
         binding.findPrev.setOnClickListener {
-            currentTab()?.webView?.findNext(false)
+            findInPage(binding.findInput.text.toString(), backwards = true)
         }
         binding.findNext.setOnClickListener {
-            currentTab()?.webView?.findNext(true)
+            findInPage(binding.findInput.text.toString(), backwards = false)
         }
         binding.findClose.setOnClickListener { hideFindBar() }
     }
@@ -317,231 +336,346 @@ class MainActivity : AppCompatActivity() {
         url: String,
         switchTo: Boolean
     ): BrowserTab {
-        val tab = BrowserTab(nextTabId++, incognito, WebView(this))
+        val sessionSettings = GeckoSessionSettings.Builder()
+            .usePrivateMode(incognito)
+            .useTrackingProtection(settings.adBlockEnabled)
+            .allowJavascript(settings.javaScriptEnabled)
+            .userAgentMode(
+                if (settings.desktopMode) {
+                    GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                }
+            )
+            .viewportMode(
+                if (settings.desktopMode) {
+                    GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                }
+            )
+            .suspendMediaWhenInactive(false)
+            .build()
+
+        val session = GeckoSession(sessionSettings)
+        val tab = BrowserTab(nextTabId++, incognito, session)
         tabs.add(tab)
         configureTab(tab)
         val initialUrl = if (url.isBlank()) UrlUtils.HOME_URL else url
-        tab.webView.loadUrl(initialUrl)
+        session.open(geckoRuntime)
+        session.setActive(false)
+        session.loadUri(initialUrl)
         if (switchTo) showTab(tabs.lastIndex)
         return tab
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun configureTab(tab: BrowserTab) {
-        val webView = tab.webView
-        with(webView.settings) {
-            javaScriptEnabled = settings.javaScriptEnabled
-            domStorageEnabled = true
-            databaseEnabled = true
-            loadsImagesAutomatically = settings.loadImages
-            blockNetworkImage = !settings.loadImages
-            mediaPlaybackRequiresUserGesture = false
-            allowFileAccess = false
-            allowContentAccess = true
-            javaScriptCanOpenWindowsAutomatically = true
-            setSupportMultipleWindows(true)
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            builtInZoomControls = true
-            displayZoomControls = false
-            userAgentString = if (settings.desktopMode) {
-                DESKTOP_USER_AGENT
-            } else {
-                defaultUserAgent
-            }
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            cacheMode = if (tab.incognito) {
-                WebSettings.LOAD_NO_CACHE
-            } else {
-                WebSettings.LOAD_DEFAULT
-            }
-            safeBrowsingEnabled = true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                isAlgorithmicDarkeningAllowed = true
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                this.forceDark = WebSettings.FORCE_DARK_AUTO
-            }
-        }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !tab.incognito)
-        webView.setBackgroundColor(ContextCompat.getColor(this, R.color.surface))
+        val session = tab.session
 
-        webView.setFindListener { active, total, _ ->
-            if (currentTab() === tab) {
-                binding.findStatus.text = if (total > 0) "$active/$total" else "0/0"
-            }
-        }
-
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView,
-                request: WebResourceRequest
-            ): WebResourceResponse? {
-                val asset = assetLoader.shouldInterceptRequest(request.url)
-                if (asset != null) return asset
-                if (settings.adBlockEnabled &&
-                    adBlocker.shouldBlock(request.url.toString())
-                ) {
-                    return WebResourceResponse(
-                        "text/plain",
-                        "utf-8",
-                        ByteArrayInputStream(ByteArray(0))
-                    )
-                }
-                return super.shouldInterceptRequest(view, request)
-            }
-
-            override fun shouldOverrideUrlLoading(
-                view: WebView,
-                request: WebResourceRequest
-            ): Boolean = handleSpecialUrl(request.url.toString())
-
-            override fun onPageStarted(
-                view: WebView,
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                session: GeckoSession,
                 url: String,
-                favicon: android.graphics.Bitmap?
+                perms: MutableList<PermissionDelegate.ContentPermission>?,
+                hasUserGesture: Boolean
             ) {
                 tab.url = url
+                if (currentTab() === tab) updateUi()
+            }
+
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                tab.canGoBack = canGoBack
+                if (currentTab() === tab) updateUi()
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                tab.canGoForward = canGoForward
+                if (currentTab() === tab) updateUi()
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny> {
+                if (handleSpecialUrl(request.uri, tab)) {
+                    return GeckoResult.deny()
+                }
+                return GeckoResult.allow()
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession> {
+                val newTab = createTab(tab.incognito, "about:blank", switchTo = false)
+                showTab(tabs.indexOf(newTab))
+                return GeckoResult.fromValue(newTab.session)
+            }
+
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String,
+                error: org.mozilla.geckoview.WebRequestError
+            ): GeckoResult<String>? {
+                return null
+            }
+        }
+
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                tab.url = url
+                tab.progress = 0
                 if (currentTab() === tab) {
                     binding.progressBar.isVisible = true
                     binding.progressBar.progress = 0
                     binding.findStatus.text = ""
+                    updateUi()
                 }
-                updateUi()
             }
 
-            override fun onPageFinished(view: WebView, url: String) {
-                if (!tabs.contains(tab)) return
-                tab.url = view.url ?: url
-                tab.title = view.title.orEmpty()
-                if (settings.adBlockEnabled) injectAdBlockCss(view)
-                if (settings.saveHistory &&
-                    !tab.incognito &&
-                    UrlUtils.isWebUrl(tab.url) &&
-                    !UrlUtils.isHome(tab.url)
-                ) {
-                    store.addHistory(tab.title, tab.url)
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                tab.progress = 100
+                if (success) {
+                    recordHistory(tab)
                 }
                 if (currentTab() === tab) {
                     binding.progressBar.isVisible = false
+                    updateUi()
                 }
-                updateUi()
             }
 
-            override fun doUpdateVisitedHistory(
-                view: WebView,
-                url: String,
-                isReload: Boolean
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                tab.progress = progress
+                if (currentTab() === tab) {
+                    binding.progressBar.isVisible = progress < 100
+                    binding.progressBar.progress = progress
+                }
+            }
+
+            override fun onSecurityChange(
+                session: GeckoSession,
+                securityInfo: GeckoSession.ProgressDelegate.SecurityInformation
             ) {
-                tab.url = url
-                updateUi()
+                tab.isSecure = securityInfo.isSecure
+                if (currentTab() === tab) updateUi()
             }
         }
 
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                if (currentTab()?.webView === view) {
-                    binding.progressBar.isVisible = newProgress < 100
-                    binding.progressBar.progress = newProgress
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                tab.title = title.orEmpty()
+                if (currentTab() === tab) updateUi()
+            }
+
+            override fun onExternalResponse(
+                session: GeckoSession,
+                response: WebResponse
+            ) {
+                startDownload(response)
+            }
+
+            override fun onCloseRequest(session: GeckoSession) {
+                closeTab(tab)
+            }
+
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                setFullscreen(fullScreen)
+            }
+
+            override fun onCrash(session: GeckoSession) {
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.page_crashed,
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+        session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onFilePrompt(
+                session: GeckoSession,
+                prompt: FilePrompt
+            ): GeckoResult<PromptResponse> {
+                pendingFilePrompt?.let { old ->
+                    pendingFileResult?.complete(old.dismiss())
                 }
-            }
-
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                if (view == null) return
-                val target = tabs.firstOrNull { it.webView === view } ?: return
-                target.title = title.orEmpty()
-                if (currentTab() === target) updateUi()
-            }
-
-            override fun onCreateWindow(
-                view: WebView?,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message
-            ): Boolean {
-                val parent = tabs.firstOrNull { it.webView === view } ?: return false
-                val newTab = createTab(
-                    parent.incognito,
-                    "about:blank",
-                    switchTo = false
-                )
-                val transport = resultMsg.obj as? WebView.WebViewTransport
-                    ?: return false
-                transport.webView = newTab.webView
-                resultMsg.sendToTarget()
-                showTab(tabs.indexOf(newTab))
-                return true
-            }
-
-            override fun onShowFileChooser(
-                webView: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?
-            ): Boolean {
-                if (filePathCallback == null) return false
-                pendingFileChooser?.onReceiveValue(null)
-                pendingFileChooser = filePathCallback
+                val result = GeckoResult<PromptResponse>()
+                pendingFilePrompt = prompt
+                pendingFileResult = result
                 return try {
-                    val intent = fileChooserParams?.createIntent()
-                        ?: Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = if (prompt.mimeTypes.isNotEmpty()) {
+                            prompt.mimeTypes[0]
+                        } else {
+                            "*/*"
+                        }
+                        if (prompt.mimeTypes.size > 1) {
+                            putExtra(Intent.EXTRA_MIME_TYPES, prompt.mimeTypes)
+                        }
+                        if (prompt.type == FilePrompt.Type.MULTIPLE) {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
+                    }
                     fileChooserLauncher.launch(intent)
-                    true
+                    result
                 } catch (_: Exception) {
-                    pendingFileChooser = null
-                    false
+                    pendingFilePrompt = null
+                    pendingFileResult = null
+                    GeckoResult.fromValue(prompt.dismiss())
                 }
             }
 
-            override fun onPermissionRequest(request: PermissionRequest?) {
-                request?.deny()
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: PromptDelegate.AlertPrompt
+            ): GeckoResult<PromptResponse> {
+                val result = GeckoResult<PromptResponse>()
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(prompt.title)
+                    .setMessage(prompt.message)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        result.complete(prompt.dismiss())
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+                return result
             }
 
-            override fun onGeolocationPermissionsShowPrompt(
-                origin: String?,
-                callback: GeolocationPermissions.Callback?
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: PromptDelegate.ButtonPrompt
+            ): GeckoResult<PromptResponse> {
+                val result = GeckoResult<PromptResponse>()
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(prompt.title)
+                    .setMessage(prompt.message)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        result.complete(prompt.confirm(0))
+                    }
+                    .setNegativeButton(android.R.string.cancel) { _, _ ->
+                        result.complete(prompt.confirm(1))
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+                return result
+            }
+
+            override fun onTextPrompt(
+                session: GeckoSession,
+                prompt: PromptDelegate.TextPrompt
+            ): GeckoResult<PromptResponse> {
+                val result = GeckoResult<PromptResponse>()
+                val input = android.widget.EditText(this@MainActivity).apply {
+                    setText(prompt.defaultValue.orEmpty())
+                    setSingleLine()
+                }
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(prompt.title)
+                    .setMessage(prompt.message)
+                    .setView(input)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        result.complete(prompt.confirm(input.text.toString()))
+                    }
+                    .setNegativeButton(android.R.string.cancel) { _, _ ->
+                        result.complete(prompt.dismiss())
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+                return result
+            }
+
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: PromptDelegate.ChoicePrompt
+            ): GeckoResult<PromptResponse> {
+                val result = GeckoResult<PromptResponse>()
+                val choices = prompt.choices
+                val labels = choices.map { it.label ?: it.id }.toTypedArray()
+                val builder = MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(prompt.title)
+                    .setMessage(prompt.message)
+                    .setNegativeButton(android.R.string.cancel) { _, _ ->
+                        result.complete(prompt.dismiss())
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+
+                if (prompt.type == PromptDelegate.ChoicePrompt.Type.MULTIPLE) {
+                    val checked = BooleanArray(choices.size) { choices[it].selected }
+                    builder.setMultiChoiceItems(labels, checked) { _, which, value ->
+                        checked[which] = value
+                    }
+                    builder.setPositiveButton(android.R.string.ok) { _, _ ->
+                        val ids = choices.indices
+                            .filter { checked[it] }
+                            .map { choices[it].id }
+                            .toTypedArray()
+                        result.complete(prompt.confirm(ids))
+                    }
+                } else {
+                    val selected = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
+                    builder.setSingleChoiceItems(labels, selected) { _, which ->
+                        result.complete(prompt.confirm(choices[which]))
+                    }
+                }
+                builder.show()
+                return result
+            }
+        }
+
+        session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                permission: ContentPermission
+            ): GeckoResult<Int> {
+                return GeckoResult.fromValue(ContentPermission.VALUE_DENY)
+            }
+
+            override fun onAndroidPermissionsRequest(
+                session: GeckoSession,
+                permissions: Array<out String>?,
+                callback: GeckoSession.PermissionDelegate.Callback
             ) {
-                callback?.invoke(origin, false, false)
+                callback.reject()
+            }
+
+            override fun onMediaPermissionRequest(
+                session: GeckoSession,
+                uri: String,
+                video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                callback: GeckoSession.PermissionDelegate.MediaCallback
+            ) {
+                callback.reject()
             }
         }
+    }
 
-        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            startDownload(url, userAgent, contentDisposition, mimeType)
-        }
+    private fun recordHistory(tab: BrowserTab) {
+        if (!settings.saveHistory || tab.incognito) return
+        if (!UrlUtils.isWebUrl(tab.url) || UrlUtils.isHome(tab.url)) return
+        store.addHistory(tab.title, tab.url)
     }
 
     private fun currentTab(): BrowserTab? = tabs.getOrNull(currentIndex)
 
     private fun showTab(index: Int) {
         if (index !in tabs.indices) return
-        currentTab()?.let { old ->
-            old.webView.onPause()
-            if (old.webView.parent === binding.webContainer) {
-                binding.webContainer.removeView(old.webView)
-            }
-        }
+        currentTab()?.session?.setActive(false)
         currentIndex = index
         val tab = tabs[index]
-        binding.webContainer.removeAllViews()
-        binding.webContainer.addView(
-            tab.webView,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        tab.webView.onResume()
-        tab.webView.requestFocus()
+        attachSession(tab)
         binding.findBar.isVisible = false
         binding.findInput.setText("")
         updateUi()
     }
 
-    private fun attachTab(tab: BrowserTab) {
-        binding.webContainer.removeAllViews()
-        binding.webContainer.addView(
-            tab.webView,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        tab.webView.onResume()
-        tab.webView.requestFocus()
+    private fun attachSession(tab: BrowserTab) {
+        geckoView.releaseSession()
+        geckoView.setSession(tab.session)
+        tab.session.setActive(true)
+        tab.session.setFocused(true)
+        geckoView.requestFocus()
     }
 
     private fun closeTab(tab: BrowserTab) {
@@ -549,17 +683,13 @@ class MainActivity : AppCompatActivity() {
         if (index < 0) return
         val wasCurrent = index == currentIndex
         val previousCurrent = currentTab()
-        tabs.removeAt(index)
 
-        if (tab.webView.parent === binding.webContainer) {
-            binding.webContainer.removeView(tab.webView)
+        if (wasCurrent) {
+            geckoView.releaseSession()
+            runCatching { tab.session.setActive(false) }
         }
-        tab.webView.stopLoading()
-        tab.webView.loadUrl("about:blank")
-        tab.webView.clearHistory()
-        tab.webView.clearCache(true)
-        tab.webView.removeAllViews()
-        tab.webView.destroy()
+        tabs.removeAt(index)
+        runCatching { tab.session.close() }
 
         if (tabs.isEmpty()) {
             currentIndex = -1
@@ -569,12 +699,12 @@ class MainActivity : AppCompatActivity() {
 
         if (wasCurrent) {
             currentIndex = index.coerceAtMost(tabs.lastIndex)
-            attachTab(tabs[currentIndex])
+            attachSession(tabs[currentIndex])
         } else {
             currentIndex = previousCurrent?.let { tabs.indexOf(it) } ?: 0
             if (currentIndex < 0) currentIndex = 0
-            if (binding.webContainer.childCount == 0) {
-                attachTab(tabs[currentIndex])
+            if (geckoView.session == null) {
+                attachSession(tabs[currentIndex])
             }
         }
         updateUi()
@@ -606,16 +736,16 @@ class MainActivity : AppCompatActivity() {
         binding.securityIcon.imageTintList = ColorStateList.valueOf(tint)
         binding.tabCount.text = tabs.size.toString()
 
-        val canGoBack = tab?.webView?.canGoBack() == true
-        val canGoForward = tab?.webView?.canGoForward() == true
+        val canGoBack = tab?.canGoBack == true
+        val canGoForward = tab?.canGoForward == true
         binding.backButton.isEnabled = canGoBack
         binding.backButton.alpha = if (canGoBack) 1f else 0.35f
         binding.forwardButton.isEnabled = canGoForward
         binding.forwardButton.alpha = if (canGoForward) 1f else 0.35f
 
-        val loading = tab != null && tab.webView.progress < 100 && !isHome
+        val loading = tab != null && tab.progress < 100 && !isHome
         binding.progressBar.isVisible = loading
-        if (tab != null) binding.progressBar.progress = tab.webView.progress
+        if (tab != null) binding.progressBar.progress = tab.progress
     }
 
     private fun navigateFromAddress() {
@@ -632,28 +762,28 @@ class MainActivity : AppCompatActivity() {
     private fun loadUrl(input: String) {
         val tab = currentTab() ?: createTab(false, UrlUtils.HOME_URL, true)
         val url = UrlUtils.normalize(input, settings)
-        if (handleSpecialUrl(url)) return
-        tab.webView.loadUrl(url)
+        if (handleSpecialUrl(url, tab)) return
+        tab.session.loadUri(url)
         binding.addressBar.clearFocus()
         hideKeyboard()
     }
 
     private fun loadHome() {
         val tab = currentTab() ?: createTab(false, UrlUtils.HOME_URL, true)
-        tab.webView.loadUrl(UrlUtils.HOME_URL)
+        tab.session.loadUri(UrlUtils.HOME_URL)
         binding.addressBar.clearFocus()
         hideKeyboard()
     }
 
-    private fun handleSpecialUrl(url: String): Boolean {
+    private fun handleSpecialUrl(url: String, tab: BrowserTab? = currentTab()): Boolean {
         val lower = url.lowercase()
         return when {
             lower.startsWith("apex://search") -> {
                 val query = Uri.parse(url).getQueryParameter("q").orEmpty()
                 if (query.isBlank()) {
-                    loadHome()
+                    tab?.session?.loadUri(UrlUtils.HOME_URL)
                 } else {
-                    currentTab()?.webView?.loadUrl(settings.searchUrl(query))
+                    tab?.session?.loadUri(settings.searchUrl(query))
                 }
                 true
             }
@@ -671,6 +801,10 @@ class MainActivity : AppCompatActivity() {
             }
             lower.startsWith("apex://downloads") -> {
                 startActivity(Intent(this, DownloadsActivity::class.java))
+                true
+            }
+            lower.startsWith("apex://") -> {
+                tab?.session?.loadUri(UrlUtils.HOME_URL)
                 true
             }
             lower.startsWith("intent:") -> {
@@ -782,11 +916,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 MENU_NEW_PRIVATE -> {
                     createTab(true, UrlUtils.HOME_URL, switchTo = true)
-                    Toast.makeText(
-                        this,
-                        R.string.private_tab_note,
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(this, R.string.private_tab_note, Toast.LENGTH_LONG).show()
                     true
                 }
                 MENU_BOOKMARKS -> {
@@ -844,7 +974,7 @@ class MainActivity : AppCompatActivity() {
         val url = tab?.url.orEmpty()
         val message = when {
             UrlUtils.isHome(url) -> getString(R.string.site_info_internal)
-            url.startsWith("https://") -> getString(R.string.site_info_secure)
+            tab?.isSecure == true -> getString(R.string.site_info_secure)
             else -> getString(R.string.site_info_insecure)
         }
         MaterialAlertDialogBuilder(this)
@@ -858,26 +988,44 @@ class MainActivity : AppCompatActivity() {
         binding.findBar.isVisible = true
         binding.findInput.setText("")
         binding.findInput.requestFocus()
-        currentTab()?.webView?.clearMatches()
+        currentTab()?.session?.finder?.clear()
         binding.findInput.post { showKeyboard(binding.findInput) }
     }
 
     private fun hideFindBar() {
         binding.findBar.isVisible = false
         binding.findInput.clearFocus()
-        currentTab()?.webView?.clearMatches()
+        currentTab()?.session?.finder?.clear()
         binding.findStatus.text = ""
         hideKeyboard()
     }
 
-    private fun findInPage(query: String) {
-        val webView = currentTab()?.webView ?: return
+    private fun findInPage(query: String, backwards: Boolean) {
+        val tab = currentTab() ?: return
         if (query.isBlank()) {
-            webView.clearMatches()
+            tab.session.finder.clear()
             binding.findStatus.text = ""
             return
         }
-        webView.findAllAsync(query)
+        val flags = if (backwards) {
+            GeckoSession.FINDER_FIND_BACKWARDS
+        } else {
+            GeckoSession.FINDER_FIND_FORWARD
+        }
+        tab.session.finder.find(query, flags).accept(
+            { result ->
+                if (currentTab() === tab) {
+                    binding.findStatus.text = if (result.total > 0) {
+                        "${result.current}/${result.total}"
+                    } else {
+                        "0/0"
+                    }
+                }
+            },
+            {
+                if (currentTab() === tab) binding.findStatus.text = "0/0"
+            }
+        )
     }
 
     private fun openReaderMode() {
@@ -886,54 +1034,56 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.reader_unavailable, Toast.LENGTH_SHORT).show()
             return
         }
-        tab.webView.evaluateJavascript(ReaderExtractor.SCRIPT) { raw ->
-            val decoded = decodeJavaScriptResult(raw)
-            if (decoded == null) {
-                Toast.makeText(
-                    this,
-                    R.string.reader_unavailable,
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@evaluateJavascript
-            }
-            try {
-                val json = JSONObject(decoded)
-                if (!json.optBoolean("ok")) {
+        val extractor = tab.session.sessionPageExtractor
+        extractor.getPageMetadata().accept(
+            { metadata ->
+                if (!metadata.isReaderable) {
                     Toast.makeText(
                         this,
                         R.string.reader_unavailable,
                         Toast.LENGTH_SHORT
                     ).show()
-                    return@evaluateJavascript
+                    return@accept
                 }
-                val title = json.optString("title").ifBlank { tab.title }
-                val html = json.optString("html")
-                startActivity(
-                    Intent(this, ReaderActivity::class.java)
-                        .putExtra(ReaderActivity.EXTRA_TITLE, title)
-                        .putExtra(ReaderActivity.EXTRA_HTML, html)
-                        .putExtra(ReaderActivity.EXTRA_URL, tab.url)
+                extractor.getPageContent(
+                    PageExtractionController.ContentParams(true, false)
+                ).accept(
+                    { html ->
+                        if (html.isBlank()) {
+                            Toast.makeText(
+                                this,
+                                R.string.reader_unavailable,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@accept
+                        }
+                        startActivity(
+                            Intent(this, ReaderActivity::class.java)
+                                .putExtra(
+                                    ReaderActivity.EXTRA_TITLE,
+                                    tab.title.ifBlank { tab.url }
+                                )
+                                .putExtra(ReaderActivity.EXTRA_HTML, html)
+                                .putExtra(ReaderActivity.EXTRA_URL, tab.url)
+                        )
+                    },
+                    {
+                        Toast.makeText(
+                            this,
+                            R.string.reader_unavailable,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 )
-            } catch (_: Exception) {
+            },
+            {
                 Toast.makeText(
                     this,
                     R.string.reader_unavailable,
                     Toast.LENGTH_SHORT
                 ).show()
             }
-        }
-    }
-
-    private fun decodeJavaScriptResult(raw: String?): String? {
-        if (raw.isNullOrBlank() || raw == "null") return null
-        return try {
-            when (val value = JSONTokener(raw).nextValue()) {
-                is String -> value
-                else -> raw
-            }
-        } catch (_: Exception) {
-            raw
-        }
+        )
     }
 
     private fun toggleBookmark() {
@@ -970,30 +1120,41 @@ class MainActivity : AppCompatActivity() {
         settings.desktopMode = !settings.desktopMode
         lastDesktop = settings.desktopMode
         applySettingsToAllTabs()
-        currentTab()?.webView?.reload()
+        currentTab()?.session?.reload()
     }
 
     private fun applySettingsToAllTabs() {
+        (application as ApexApp).applyPrivacySettings(settings)
         tabs.forEach { tab ->
-            with(tab.webView.settings) {
-                javaScriptEnabled = settings.javaScriptEnabled
-                loadsImagesAutomatically = settings.loadImages
-                blockNetworkImage = !settings.loadImages
-                userAgentString = if (settings.desktopMode) {
-                    DESKTOP_USER_AGENT
+            tab.session.settings.allowJavascript = settings.javaScriptEnabled
+            tab.session.settings.userAgentMode =
+                if (settings.desktopMode) {
+                    GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                 } else {
-                    defaultUserAgent
+                    GeckoSessionSettings.USER_AGENT_MODE_MOBILE
                 }
-            }
+            tab.session.settings.viewportMode =
+                if (settings.desktopMode) {
+                    GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                }
+            tab.session.settings.useTrackingProtection = settings.adBlockEnabled
         }
     }
 
-    private fun startDownload(
-        url: String,
-        userAgent: String,
-        contentDisposition: String?,
-        mimeType: String?
-    ) {
+    private fun setFullscreen(enabled: Boolean) {
+        fullscreen = enabled
+        binding.topBar.isVisible = !enabled
+        binding.bottomBar.isVisible = !enabled
+        if (enabled) {
+            binding.findBar.isVisible = false
+        }
+    }
+
+    private fun startDownload(response: WebResponse) {
+        val url = response.uri
+        if (url.isBlank()) return
         if (url.startsWith("blob:") || url.startsWith("data:")) {
             Toast.makeText(
                 this,
@@ -1003,13 +1164,19 @@ class MainActivity : AppCompatActivity() {
             return
         }
         try {
+            val contentType = response.headers.entries
+                .firstOrNull { it.key.equals("content-type", ignoreCase = true) }
+                ?.value
+            val contentDisposition = response.headers.entries
+                .firstOrNull { it.key.equals("content-disposition", ignoreCase = true) }
+                ?.value
             val request = DownloadManager.Request(Uri.parse(url))
-            if (!mimeType.isNullOrBlank()) request.setMimeType(mimeType)
-            request.addRequestHeader("User-Agent", userAgent)
-            CookieManager.getInstance().getCookie(url)?.let { cookie ->
-                request.addRequestHeader("Cookie", cookie)
-            }
-            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            if (!contentType.isNullOrBlank()) request.setMimeType(contentType)
+            request.addRequestHeader(
+                "User-Agent",
+                defaultUserAgent.ifBlank { GeckoSession.getDefaultUserAgent() }
+            )
+            val fileName = URLUtil.guessFileName(url, contentDisposition, contentType)
             request.setTitle(fileName)
             request.setDescription(getString(R.string.download_running))
             request.setNotificationVisibility(
@@ -1043,23 +1210,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun injectAdBlockCss(view: WebView) {
-        val css = """
-            [class*='ad-'], [class*='ads-'], [class*='advert'],
-            [class*='sponsored'], [class*='tracking-pixel'],
-            [id^='google_ads'], [id*='-ad-'],
-            iframe[src*='doubleclick.net'] {
-                display: none !important;
-            }
-        """.trimIndent()
-        val script = "(function(){var id='apex-adblock-style';" +
-            "var s=document.getElementById(id);" +
-            "if(!s){s=document.createElement('style');s.id=id;" +
-            "(document.head||document.documentElement).appendChild(s);}" +
-            "s.textContent=${JSONObject.quote(css)};})();"
-        view.evaluateJavascript(script, null)
-    }
-
     private fun showKeyboard(view: View) {
         val manager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         manager.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
@@ -1088,8 +1238,5 @@ class MainActivity : AppCompatActivity() {
         private const val MENU_DESKTOP = 111
         private const val MENU_SETTINGS = 112
         private const val MAX_RESTORED_TABS = 8
-        private const val DESKTOP_USER_AGENT =
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     }
 }

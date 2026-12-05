@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, geckoview]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
