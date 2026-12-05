@@ -1,0 +1,21 @@
+# Android Studio
+*.iml
+.idea/
+.gradle/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+build/
+app/build/
+
+# Signing material (never commit real keys)
+key.properties
+keystore.jks
+*.jks
+*.keystore
+
+# OS and logs
+.DS_Store
+Thumbs.db
+*.log

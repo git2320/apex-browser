@@ -1,0 +1,6 @@
+# Copy this file to key.properties for a local signed release build.
+# CI supplies the same values through repository secrets.
+storeFile=keystore.jks
+storePassword=change-me
+keyAlias=apex
+keyPassword=change-me

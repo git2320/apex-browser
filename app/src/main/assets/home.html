@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8fafc">
+  <title>Apex Browser</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --panel: #ffffff;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --line: #dbe4f0;
+      --blue: #2563eb;
+      --blue-soft: #dbeafe;
+      --shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --panel: #162033;
+        --fg: #e2e8f0;
+        --muted: #94a3b8;
+        --line: #2a3a52;
+        --blue: #93c5fd;
+        --blue-soft: #1e3a5f;
+        --shadow: 0 18px 50px rgba(0, 0, 0, 0.32);
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 8% 0%, var(--blue-soft), transparent 34rem),
+        var(--bg);
+      color: var(--fg);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    main {
+      width: min(100%, 720px);
+      margin: 0 auto;
+      padding: 54px 22px 40px;
+      animation: rise 360ms ease-out both;
+    }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      font-size: 30px;
+      font-weight: 750;
+      letter-spacing: -0.04em;
+    }
+    .mark {
+      display: grid;
+      place-items: center;
+      width: 50px;
+      height: 50px;
+      border-radius: 16px;
+      background: linear-gradient(145deg, #2563eb, #0891b2);
+      color: #fff;
+      font-size: 26px;
+      font-weight: 800;
+      box-shadow: 0 10px 28px rgba(37, 99, 235, 0.28);
+    }
+    .tagline {
+      margin: 14px 0 30px;
+      color: var(--muted);
+      font-size: 15px;
+      letter-spacing: 0.01em;
+    }
+    form.search {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 9px 9px 17px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }
+    form.search svg {
+      flex: none;
+      width: 21px;
+      height: 21px;
+      color: var(--muted);
+    }
+    input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--fg);
+      font: inherit;
+      font-size: 16px;
+      padding: 10px 0;
+    }
+    input::placeholder { color: var(--muted); }
+    button {
+      flex: none;
+      border: 0;
+      border-radius: 14px;
+      background: var(--blue);
+      color: #fff;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 650;
+      padding: 12px 18px;
+      cursor: pointer;
+    }
+    @media (prefers-color-scheme: dark) {
+      button { color: #071426; }
+    }
+    .label {
+      margin: 34px 0 13px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .shortcuts {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 420px) {
+      .shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    a.tile {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      align-items: flex-start;
+      padding: 13px 12px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel);
+      color: var(--fg);
+      text-decoration: none;
+      min-height: 86px;
+      transition: transform 120ms ease, border-color 120ms ease;
+    }
+    a.tile:active { transform: scale(0.97); border-color: var(--blue); }
+    .badge {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-size: 14px;
+      font-weight: 800;
+    }
+    .tile span.name {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .internal {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    a.pill {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 9px 14px;
+      color: var(--fg);
+      background: var(--panel);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    footer {
+      margin-top: 44px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.7;
+    }
+    .fine { opacity: 0.82; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><span class="mark">A</span><span>Apex</span></div>
+      <p class="tagline">A quiet place to start. Search the web without an account.</p>
+    </header>
+
+    <form class="search" role="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="M20 20l-4-4"></path>
+      </svg>
+      <input id="q" type="search" inputmode="search" autocomplete="off"
+             autocapitalize="off" spellcheck="false"
+             placeholder="Search the web" aria-label="Search the web">
+      <button type="submit">Search</button>
+    </form>
+
+    <p class="label">Shortcuts</p>
+    <section class="shortcuts" aria-label="Shortcuts">
+      <a class="tile" href="https://www.google.com">
+        <span class="badge">G</span><span class="name">Google</span>
+      </a>
+      <a class="tile" href="https://www.youtube.com">
+        <span class="badge">▶</span><span class="name">YouTube</span>
+      </a>
+      <a class="tile" href="https://en.wikipedia.org">
+        <span class="badge">W</span><span class="name">Wikipedia</span>
+      </a>
+      <a class="tile" href="https://www.reddit.com">
+        <span class="badge">r/</span><span class="name">Reddit</span>
+      </a>
+      <a class="tile" href="https://github.com">
+        <span class="badge">GH</span><span class="name">GitHub</span>
+      </a>
+      <a class="tile" href="https://duckduckgo.com">
+        <span class="badge">D</span><span class="name">DuckDuckGo</span>
+      </a>
+      <a class="tile" href="https://news.ycombinator.com">
+        <span class="badge">Y</span><span class="name">Hacker News</span>
+      </a>
+      <a class="tile" href="https://archive.org">
+        <span class="badge">IA</span><span class="name">Internet Archive</span>
+      </a>
+    </section>
+
+    <p class="label">Apex</p>
+    <section class="internal" aria-label="Browser pages">
+      <a class="pill" href="apex://bookmarks">Bookmarks</a>
+      <a class="pill" href="apex://history">History</a>
+      <a class="pill" href="apex://downloads">Downloads</a>
+      <a class="pill" href="apex://settings">Settings</a>
+    </section>
+
+    <footer>
+      Local-first by design. No account, no telemetry, no remote sync.<br>
+      <span class="fine">Apex Browser stores your tabs and history only on this device.</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var form = document.querySelector('form.search');
+      var input = document.getElementById('q');
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var query = input.value.trim();
+        if (query) {
+          location.href = 'apex://search?q=' + encodeURIComponent(query);
+        }
+      });
+      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0f172a');
+      }
+    })();
+  </script>
+</body>
+</html>

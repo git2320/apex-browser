@@ -1,0 +1,136 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apex-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint and debug build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Lint and assemble debug
+        run: ./gradlew --no-daemon lintDebug assembleDebug
+
+  release:
+    name: Signed release APK and AAB
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::KEYSTORE_BASE64 is not configured. A signed release cannot be produced."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+          test -s keystore.jks
+
+      - name: Build signed release
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease bundleRelease
+
+      - name: Collect install files
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/apex-browser.apk
+          cp app/build/outputs/bundle/release/app-release.aab out/apex-browser.aab
+          sha256sum out/apex-browser.apk out/apex-browser.aab > out/SHA256SUMS.txt
+          cat > out/INSTALL.txt <<'TXT'
+          Apex Browser
+
+          Package: com.apexbrwser
+          Minimum Android version: 8.0 (API 26)
+          Build: signed release
+
+          Install apex-browser.apk on your phone. The APK is universal and works
+          on 32-bit and 64-bit devices. The AAB is provided for stores that accept
+          App Bundle uploads and is not installed directly.
+
+          Verify the download against SHA256SUMS.txt before installing.
+          TXT
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose out/apex-browser.apk
+          fi
+          cat out/SHA256SUMS.txt
+          ls -lh out
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-browser-apk
+          path: |
+            out/apex-browser.apk
+            out/SHA256SUMS.txt
+            out/INSTALL.txt
+          if-no-files-found: error
+
+      - name: Upload AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: apex-browser-aab
+          path: out/apex-browser.aab
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/apex-browser.apk
+            out/apex-browser.aab
+            out/SHA256SUMS.txt
+            out/INSTALL.txt
+          generate_release_notes: true
+          fail_on_unmatched_files: true
