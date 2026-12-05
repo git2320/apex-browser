@@ -183,9 +183,8 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    override fun onNewIntent(intent: Intent?) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent == null) return
         setIntent(intent)
         val url = intent.data?.toString()
         val shared = UrlUtils.fromShareIntent(intent.getStringExtra(Intent.EXTRA_TEXT))

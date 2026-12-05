@@ -1,6 +1,6 @@
 package com.apexbrwser.ui
 
-import android.text.format.DateFormat
+import java.text.DateFormat
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.view.isVisible
