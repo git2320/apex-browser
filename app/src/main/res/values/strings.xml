@@ -45,7 +45,7 @@
     <string name="download_failed">Download could not be started</string>
     <string name="blob_download_unsupported">This page uses a browser-generated download that Apex cannot save yet.</string>
     <string name="private_tab_note">Private tabs are not saved to history. Close the tab to clear its page cache.</string>
-    <string name="private">Private</string>
+    <string name="private_label">Private</string>
     <string name="open">Open</string>
     <string name="clear_browsing_data">Clear browsing data</string>
     <string name="clear_browsing_data_summary">Cookies, site storage, cache, and history</string>

@@ -50,7 +50,7 @@ class TabAdapter(
                 else UrlUtils.host(tab.url).ifBlank { fallback }
             }
             binding.tabTitle.text = if (tab.incognito) {
-                "${context.getString(R.string.private)} · $title"
+                "${context.getString(R.string.private_label)} · $title"
             } else {
                 title
             }
