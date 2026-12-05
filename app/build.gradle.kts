@@ -32,7 +32,8 @@ val releaseKeyPassword =
 
 android {
     namespace = "com.apexbrwser"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 2
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
